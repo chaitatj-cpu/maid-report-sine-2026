@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบบันทึกข้อมูลและอัพโหลดรูปภาพ</title>
+    <style>
+        * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: #f4f7f6; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 20px; }
+        .form-container { background: #ffffff; padding: 30px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); width: 100%; max-width: 600px; }
+        h2 { margin-top: 0; color: #333; text-align: center; }
+        .form-group { margin-bottom: 20px; }
+        label { display: block; margin-bottom: 8px; font-weight: bold; color: #555; }
+        input[type="text"], textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 16px; }
+        input[type="file"] { display: block; margin-top: 5px; }
+        button { width: 100%; padding: 12px; background-color: #28a745; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; font-weight: bold; }
+        button:disabled { background-color: #6c757d; cursor: not-allowed; }
+        #status-message { margin-top: 20px; text-align: center; font-weight: bold; display: none; padding: 10px; border-radius: 4px; }
+        .success { background-color: #d4edda; color: #155724; }
+        .loading { background-color: #fff3cd; color: #856404; }
+        .error { background-color: #f8d7da; color: #721c24; }
+        .file-count { font-size: 12px; color: #666; margin-top: 5px; }
+    </style>
+</head>
+<body>
+
+<div class="form-container">
+    <h2>📝 ฟอร์มส่งข้อมูลและรูปภาพ (สูงสุด 20 รูป)</h2>
+    <form id="uploadForm">
+        <div class="form-group">
+            <label for="fullName">ชื่อ-นามสกุล:</label>
+            <input type="text" id="fullName" required placeholder="กรอกชื่อของคุณ">
+        </div>
+        
+        <div class="form-group">
+            <label for="description">รายละเอียดเพิ่มเติม:</label>
+            <textarea id="description" rows="4" placeholder="กรอกรายละเอียด..."></textarea>
+        </div>
+        
+        <div class="form-group">
+            <label for="imageFiles">เลือกรูปภาพ (เลือกพร้อมกันได้สูงสุด 20 รูป):</label>
+            <input type="file" id="imageFiles" accept="image/*" multiple required>
+            <div class="file-count" id="fileCount">ยังไม่ได้เลือกไฟล์ (เลือกได้สูงสุด 20 รูป)</div>
+        </div>
+        
+        <button type="submit" id="submitBtn">📤 ส่งข้อมูลทั้งหมด</button>
+    </form>
+    
+    <div id="status-message"></div>
+</div>
+
+<script>
+    // ⚠️ นำ URL ที่ได้จากขั้นตอนอื่นมาใส่ที่นี่
+    const DISCORD_WEBHOOK_URL = 'ใส่_DISCORD_WEBHOOK_URL_ของคุุณตรงนี้';
+    const GOOGLE_APPS_SCRIPT_URL = 'ใส่_WEB_APP_URL_จาก_APPS_SCRIPT_ตรงนี้';
+
+    const fileInput = document.getElementById('imageFiles');
+    const fileCountText = document.getElementById('fileCount');
+    const form = document.getElementById('uploadForm');
+    const submitBtn = document.getElementById('submitBtn');
+    const statusMsg = document.getElementById('status-message');
+
+    // ตรวจสอบจำนวนไฟล์ที่ผู้ใช้เลือก
+    fileInput.addEventListener('change', function() {
+        const files = fileInput.files;
+        if (files.length > 20) {
+            alert('คุณสามารถเลือกรูปภาพได้สูงสุด 20 รูปเท่านั้น กรุณาเลือกใหม่ครับ');
+            fileInput.value = ''; // ล้างไฟล์ที่เลือก
+            fileCountText.innerText = 'ยังไม่ได้เลือกไฟล์ (เลือกได้สูงสุด 20 รูป)';
+        } else {
+            fileCountText.innerText = `เลือกแล้วทั้งหมด ${files.length} รูป`;
+        }
+    });
+
+    // ฟังก์ชันหลักเมื่อกดปุ่ม Submit
+    form.addEventListener('submit', async function(e) {
+        e.preventDefault(); // ป้องกันไม่ให้หน้าเว็บรีเฟรช
+        
+        const files = fileInput.files;
+        if (files.length === 0) {
+            alert('กรุณาเลือกรูปภาพอย่างน้อย 1 รูป');
+            return;
+        }
+
+        // เริ่มต้นกระบวนการส่งข้อมูล (ปรับ UI ให้กำลังโหลด)
+        submitBtn.disabled = true;
+        showStatus('กำลังอัพโหลดรูปภาพเข้าคลังเก็บไฟล์... (ห้ามปิดหน้านี้)', 'loading');
+
+        const imageUrls = [];
+
+        try {
+            // 1. วนลูปเพื่อส่งรูปภาพไปฝากที่ Discord Webhook ทีละรูป
+            for (let i = 0; i < files.length; i++) {
+                showStatus(`กำลังอัพโหลดรูปที่ ${i + 1}/${files.length}...`, 'loading');
+                
+                const formData = new FormData();
+                formData.append('files[0]', files[i]); // โครงสร้างที่ Discord Webhook ต้องการ
+
+                const discordResponse = await fetch(DISCORD_WEBHOOK_URL, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (!discordResponse.ok) {
+                    throw new Error(`รูปที่ ${i + 1} อัพโหลดล้มเหลว`);
+                }
+
+                // ดึงข้อมูลลิงก์รูปภาพที่ Discord ส่งกลับมา
+                const discordData = await discordResponse.json();
+                const uploadedImageUrl = discordData.attachments[0].url; 
+                imageUrls.push(uploadedImageUrl);
+            }
+
+            // 2. รวบรวมข้อมูลทั้งหมด (ตัวหนังสือ + อาเรย์ลิงก์รูปภาพ) เพื่อส่งให้ Google Sheets
+            showStatus('รูปภาพอัพโหลดเสร็จแล้ว! กำลังบันทึกข้อมูลลง Google Sheets...', 'loading');
+
+            const payload = {
+                name: document.getElementById('fullName').value,
+                description: document.getElementById('description').value,
+                imageUrls: imageUrls // ส่งไปเป็น Array ของ Link ทั้งหมด
+            };
+
+            // ใช้สเปคแบบดั้งเดิม ส่งเป็น Text ไปให้ Apps Script จัดการต่อเพื่อเลี่ยง CORS issue
+            const sheetsResponse = await fetch(GOOGLE_APPS_SCRIPT_URL, {
+                method: 'POST',
+                mode: 'no-cors', // สำคัญมาก เพื่อให้ยิงข้ามโดเมนบน Apps Script ได้ง่าย
+                cache: 'no-cache',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(payload)
+            });
+
+            // เนื่องจากใช้โหมด no-cors จะไม่สามารถอ่าน response ตรงๆ ได้ แต่ถ้าไม่มี error แปลว่าส่งผ่าน
+            showStatus('🎉 บันทึกข้อมูลและรูปภาพสำเร็จเรียบร้อยแล้ว!', 'success');
+            form.reset();
+            fileCountText.innerText = 'ยังไม่ได้เลือกไฟล์ (เลือกได้สูงสุด 20 รูป)';
+
+        } catch (error) {
+            console.error(error);
+            showStatus(`❌ เกิดข้อผิดพลาด: ${error.message}`, 'error');
+        } finally {
+            submitBtn.disabled = false;
+        }
+    });
+
+    // ฟังก์ชันช่วยแสดงข้อความสถานะบนหน้าจอ
+    function showStatus(text, type) {
+        statusMsg.innerText = text;
+        statusMsg.className = ''; // ล้างคลาสเก่า
+        statusMsg.classList.add(type);
+        statusMsg.style.display = 'block';
+    }
+</script>
+
+</body>
+</html>
